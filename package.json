@@ -1,0 +1,32 @@
+{
+  "name": "nuxt-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^2.15.0",
+    "@pinia/nuxt": "^0.5.1",
+    "@vee-validate/nuxt": "^4.12.6",
+    "@vee-validate/rules": "^4.12.6",
+    "@vee-validate/zod": "^4.13.1",
+    "file-saver": "^2.0.5",
+    "nuxt": "^3.11.1",
+    "pinia": "^2.1.7",
+    "puppeteer": "^22.6.5",
+    "vee-validate": "^4.13.1",
+    "vue": "^3.4.21",
+    "vue-router": "^4.3.0",
+    "xlsx": "^0.18.5",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@nuxtjs/supabase": "^1.2.0",
+    "daisyui": "^4.9.0"
+  }
+}

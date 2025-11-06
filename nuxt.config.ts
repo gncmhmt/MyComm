@@ -4,8 +4,7 @@ export default defineNuxtConfig({
   modules: [
     '@nuxt/ui',
     '@vee-validate/nuxt',
-    '@pinia/nuxt',
-    '@nuxtjs/supabase'
+    '@pinia/nuxt'
   ],
   colorMode: {
     preference: 'light', // default theme

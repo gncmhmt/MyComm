@@ -8,7 +8,8 @@ export default defineEventHandler(async (event) => {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
   ];
-  const getUserAgent = () => userAgents[Math.floor(Math.random() * userAgents.length)];
+  const getUserAgent = () =>
+    userAgents[Math.floor(Math.random() * userAgents.length)];
 
   const launchOptions = {
     headless: "new",
@@ -16,6 +17,15 @@ export default defineEventHandler(async (event) => {
       "--no-sandbox",
       "--disable-setuid-sandbox",
       "--disable-features=site-per-process",
+      "--disable-cache",
+      "--disable-application-cache",
+      "--disk-cache-size=0",
+      "--aggressive-cache-discard",
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--disable-extensions",
+      "--disable-sync",
+      "--disable-translate",
     ],
   };
 
@@ -24,7 +34,8 @@ export default defineEventHandler(async (event) => {
     if (process.env.PUPPETEER_EXECUTABLE_PATH) {
       launchOptions.executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
     } else {
-      const macChromePath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+      const macChromePath =
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
       if (existsSync(macChromePath)) launchOptions.executablePath = macChromePath;
     }
   }
@@ -32,7 +43,7 @@ export default defineEventHandler(async (event) => {
   const browser = await puppeteer.launch(launchOptions);
   const page = await browser.newPage();
 
-  // small helper to replace page.waitForTimeout
+  // helper (instead of page.waitForTimeout)
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   await page.evaluateOnNewDocument(() => {
@@ -40,9 +51,23 @@ export default defineEventHandler(async (event) => {
   });
   await page.setUserAgent(getUserAgent());
 
-  await page.goto(url, { timeout: 0, waitUntil: "domcontentloaded" });
-  await sleep(1200); // let hydration/lazy content settle
+  // ✅ completely disable caching for this session
+  await page.setCacheEnabled(false);
+  const client = await page.target().createCDPSession();
+  await client.send("Network.clearBrowserCache");
+  await client.send("Network.clearBrowserCookies");
+  await client.send("Network.setCacheDisabled", { cacheDisabled: true });
+  await client.send("ServiceWorker.disable");
 
+  // append random query param to avoid CDN cache
+  const cacheBustedUrl = url.includes("?")
+    ? `${url}&_nocache=${Date.now()}`
+    : `${url}?_nocache=${Date.now()}`;
+
+  await page.goto(cacheBustedUrl, { timeout: 0, waitUntil: "domcontentloaded" });
+  await sleep(1200); // allow hydration/lazy content
+
+  // --- everything else stays identical to your working code ---
   const productData = await page.evaluate((url) => {
     const NA = "#N/A";
 
@@ -50,14 +75,24 @@ export default defineEventHandler(async (event) => {
     let yourDate = new Date();
     const offset = yourDate.getTimezoneOffset();
     yourDate = new Date(yourDate.getTime() - offset * 60 * 1000);
-    const date = yourDate.toISOString().split("T")[0].split("-").reverse().join(".");
+    const date = yourDate
+      .toISOString()
+      .split("T")[0]
+      .split("-")
+      .reverse()
+      .join(".");
 
-    // --- HOMEPAGE USPs (first three) ---
+    // USPs (first three)
     const uspLis = document.querySelectorAll('[data-testid="usp-list"] li');
     const getUSP = (li) => {
       if (!li) return NA;
-      const t = li.querySelector('[data-qubit-id="usp-title"]')?.textContent?.trim() || "";
-      const d = li.querySelector('[data-qubit-id="usp-description"]')?.textContent?.trim() || "";
+      const t =
+        li.querySelector('[data-qubit-id="usp-title"]')?.textContent?.trim() ||
+        "";
+      const d =
+        li
+          .querySelector('[data-qubit-id="usp-description"]')
+          ?.textContent?.trim() || "";
       const combined = `${t} ${d}`.trim();
       return combined || NA;
     };
@@ -65,41 +100,95 @@ export default defineEventHandler(async (event) => {
     const usp2 = getUSP(uspLis[1]);
     const usp3 = getUSP(uspLis[2]);
 
-    // --- SIDE NAV (top visible label) ---
-    const sideNav = (() => {
-      const nav = document.querySelector("nav#sideNav");
-      if (!nav) return NA;
-      // Prefer highlighted/colored label div (as in provided HTML), else any texty child of button
-      const primary = nav.querySelector("button .sc-8806710d-2, button div, button span, button p");
-      const txt = primary?.textContent?.trim();
-      return txt || NA;
-    })();
+    // SIDE NAV (top-level only)
+    const sideNav = document.querySelector("nav#sideNav");
+    let sideNavLabels = [];
+    if (sideNav) {
+      const allButtons = sideNav.querySelectorAll(".sideNav__branch > button");
+      const topButtons = Array.from(allButtons).filter((btn) => {
+        const branch = btn.closest(".sideNav__branch");
+        return branch && !branch.parentElement?.closest(".sideNav__branch");
+      });
+      const labelFromBtn = (btn) => {
+        const labelDiv =
+          btn.querySelector('div[class*="kimUpx"]') ||
+          btn.querySelector("div");
+        const raw =
+          (labelDiv?.textContent ?? btn.textContent ?? "")
+            .replace(/\s*\+\s*$/, "")
+            .replace(/\s+/g, " ")
+            .trim() || "";
+        return raw;
+      };
+      sideNavLabels = topButtons.map(labelFromBtn).filter(Boolean);
+    }
+    while (sideNavLabels.length < 7) sideNavLabels.push(NA);
 
-    // --- HOMEPAGE BANNER BLOCK (strict scope) ---
-    const banner = document.querySelector('[role="banner"][aria-label="homepage banner"]');
+    // HOMEPAGE BANNER scope (works for both variants)
+    const banner =
+      document.querySelector(
+        '[role="banner"][aria-label="homepage banner"]'
+      ) ||
+      document.querySelector(
+        '.contentBlock.contentBlock--clickable.js-contentBlock'
+      );
 
-    // Banner buttons (first 4) from *banner only*
-    const getBtnLabel = (anchor) => {
-      if (!anchor) return NA;
-      const lbl = anchor.querySelector(".contentBlock-body-link-label")?.textContent?.trim() || "";
-      return lbl || NA;
+    const pickAnchors = () =>
+      banner
+        ? banner.querySelectorAll('a[class*="contentBlock-body-link"]')
+        : [];
+    const getBtnLabel = (a) =>
+      (a?.querySelector('[class*="contentBlock-body-link-label"]')
+        ?.textContent || a?.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim() || NA;
+    const getBtnHref = (a) => {
+      if (!a) return NA;
+      const raw = a.getAttribute("href") || "";
+      if (!raw) return NA;
+      try {
+        return new URL(raw, location.origin).href;
+      } catch {
+        return NA;
+      }
     };
 
-    let hpBtn1 = NA, hpBtn2 = NA, hpBtn3 = NA, hpBtn4 = NA;
-    if (banner) {
-      const anchors = banner.querySelectorAll(".contentBlock-body-links .contentBlock-body-link");
-      hpBtn1 = getBtnLabel(anchors[0]);
-      hpBtn2 = getBtnLabel(anchors[1]);
-      hpBtn3 = getBtnLabel(anchors[2]);
-      hpBtn4 = getBtnLabel(anchors[3]);
+    let hpBtn1 = NA,
+      hpBtn2 = NA,
+      hpBtn3 = NA,
+      hpBtn4 = NA;
+    let hpBtnLink1 = NA,
+      hpBtnLink2 = NA,
+      hpBtnLink3 = NA,
+      hpBtnLink4 = NA;
+
+    const anchors = pickAnchors();
+    if (anchors && anchors.length) {
+      const a0 = anchors[0],
+        a1 = anchors[1],
+        a2 = anchors[2],
+        a3 = anchors[3];
+
+      hpBtn1 = getBtnLabel(a0);
+      hpBtn2 = getBtnLabel(a1);
+      hpBtn3 = getBtnLabel(a2);
+      hpBtn4 = getBtnLabel(a3);
+
+      hpBtnLink1 = getBtnHref(a0);
+      hpBtnLink2 = getBtnHref(a1);
+      hpBtnLink3 = getBtnHref(a2);
+      hpBtnLink4 = getBtnHref(a3);
     }
 
-    // Banner image URL -> normalize to /is/image/ and strip query
     const getBannerImageUrl = () => {
       if (!banner) return "";
       const img = banner.querySelector(".contentBlock-picture img");
       if (img?.getAttribute("src")) return img.getAttribute("src");
-      const srcDesktop = banner.querySelector('.contentBlock-picture source[media="(min-width: 1024px)"]')?.getAttribute("srcset");
+      const srcDesktop = banner
+        .querySelector(
+          '.contentBlock-picture source[media="(min-width: 1024px)"]'
+        )
+        ?.getAttribute("srcset");
       if (srcDesktop) {
         return srcDesktop.split(",")[0].trim().split(" ")[0];
       }
@@ -114,20 +203,89 @@ export default defineEventHandler(async (event) => {
       ? `=IMAGE("${bannerImageUrl}","",3,300,900)`
       : NA;
 
-    return [{
-      DATE: date,
-      PageURL: url,
-      "HomePage USP 1": usp1,
-      "HomePage USP 2": usp2,
-      "HomePage USP 3": usp3,
-      "Side NAV": sideNav,
-      "HP Banner Button 1": hpBtn1,
-      "HP Banner Button 2": hpBtn2,
-      "HP Banner Button 3": hpBtn3,
-      "HP Banner Button 4": hpBtn4,
-      "HP Banner Image": bannerImageFormula,
-    }];
-  }, url);
+    return [
+      {
+        DATE: date,
+        PageURL: url,
+        "HomePage USP 1": usp1,
+        "HomePage USP 2": usp2,
+        "HomePage USP 3": usp3,
+        "Side NAV 1": sideNavLabels[0],
+        "Side NAV 2": sideNavLabels[1],
+        "Side NAV 3": sideNavLabels[2],
+        "Side NAV 4": sideNavLabels[3],
+        "Side NAV 5": sideNavLabels[4],
+        "Side NAV 6": sideNavLabels[5],
+        "Side NAV 7": sideNavLabels[6],
+        "HP Banner Button 1": hpBtn1,
+        "HP Banner Button 2": hpBtn2,
+        "HP Banner Button 3": hpBtn3,
+        "HP Banner Button 4": hpBtn4,
+        "HP Banner Button Link 1": hpBtnLink1,
+        "HP Banner Button Link 2": hpBtnLink2,
+        "HP Banner Button Link 3": hpBtnLink3,
+        "HP Banner Button Link 4": hpBtnLink4,
+        "HP Banner Image": bannerImageFormula,
+      },
+    ];
+  }, cacheBustedUrl);
+
+  // --- Banner click-through (unchanged) ---
+  let hpBannerClickUrl = "#N/A";
+  try {
+    const originalUrl = page.url();
+    const clickable =
+      (await page.$(
+        '.contentBlock.contentBlock--clickable.js-contentBlock'
+      )) ||
+      (await page.$(
+        '[role="banner"][aria-label="homepage banner"] .contentBlock--clickable'
+      )) ||
+      (await page.$(
+        '[aria-label="homepage banner"] .contentBlock--clickable'
+      ));
+
+    if (clickable) {
+      const overlay = await clickable.$(
+        'div[style*="position: absolute"][style*="inset"]'
+      );
+      const target = overlay || clickable;
+
+      await target.click({ delay: 20 });
+
+      const changed = await Promise.race([
+        page
+          .waitForNavigation({
+            waitUntil: "domcontentloaded",
+            timeout: 6000,
+          })
+          .then(() => true)
+          .catch(() => false),
+        (async () => {
+          try {
+            await page.waitForFunction(
+              (prev) => location.href !== prev,
+              { timeout: 6000 },
+              originalUrl
+            );
+            return true;
+          } catch {
+            return false;
+          }
+        })(),
+      ]);
+
+      if (changed) {
+        hpBannerClickUrl = page.url();
+      }
+    }
+  } catch {
+    // ignore errors
+  }
+
+  if (productData && productData[0]) {
+    productData[0]["HP Banner Click URL"] = hpBannerClickUrl;
+  }
 
   await browser.close();
   return { productData };

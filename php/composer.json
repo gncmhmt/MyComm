@@ -1,0 +1,13 @@
+{
+  "name": "mycomm/php-scraper",
+  "description": "PHP port of the MyComm Puppeteer scraping logic.",
+  "type": "project",
+  "require": {
+    "nesk/puphpeteer": "^2.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "MyComm\\Scraper\\": "src/"
+    }
+  }
+}
